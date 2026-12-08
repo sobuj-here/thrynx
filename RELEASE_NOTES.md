@@ -1,19 +1,26 @@
-# 🚀 THRYNX v1.2.1 — Video Player Aspect Ratio & Orientation Engine Fix
+# 🚀 THRYNX v1.2.2 — Video Player Upgrades, Bluetooth Controls & Android TV Local Media
 
-Welcome to **THRYNX v1.2.1**! This update delivers a major fix and precision calibration for the Local Video Player's aspect ratio calculation, screen orientation transitions, and display scaling.
+Welcome to **THRYNX v1.2.2**! This update brings major improvements to the Local Video Player, Bluetooth media playback control, Android TV Local Music & Local Video Player support, and core playback/security enhancements from BitChord v1.10.
 
 ---
 
-### ✨ What's New in v1.2.1
+### ✨ What's New in v1.2.2
 
-#### 🎬 Aspect Ratio & Fit-to-Screen Perfection
-- **Zero Stretching in Portrait Mode:** 16:9, 4:3, and ultrawide videos now strictly maintain their native aspect ratio with clean top and bottom letterboxing—no more vertical stretching or squishing.
-- **No Excessive Zoom or Cropping in Landscape Mode:** Prevented unwanted cropping and oversized zoom when rotating to landscape orientation. Landscape videos fit the screen edge-to-edge naturally.
-- **Portrait & Reel/Shorts Video Support:** Vertical (9:16) videos now display centered with proper pillarboxes in landscape, and fit edge-to-edge in portrait without distortion.
-- **Real-Time Video Stream Dimension Tracking:** Accurately listens to ExoPlayer's `onVideoSizeChanged` events, taking into account stream rotation metadata (`unappliedRotationDegrees`) and pixel aspect ratio.
-- **Orientation Auto-Reset:** Zoom scale and pan offsets automatically reset upon orientation change, preventing videos from jumping off-screen or being stuck cropped.
-- **Aspect Ratio HUD Indicator:** Tapping the aspect ratio button cycles between **Fit to screen**, **Fill screen**, and **16:9** with an instant animated on-screen HUD badge.
-- **Dynamic Picture-in-Picture (PiP):** PiP mode now dynamically matches the exact aspect ratio of the active video (portrait or landscape).
+#### 🎬 Local Video Player Upgrades & Fixes
+- **Enhanced Lock Screen Overlay:** Touching the screen while locked now displays the **current time & battery percentage** at the top, the **unlock button**, and **played time / duration** at the bottom — all automatically hiding **5 seconds** after touch.
+- **Pinch-to-Zoom Out Below 100%:** Pinch zoom range expanded to **50% – 500%** (`0.5×` to `5.0×`), allowing smooth zoom-out below 100%.
+- **Screen Fit & Scaling Fix:** Fixed aspect ratio distortion, clipping, and overflow bugs across **Fit to screen**, **Fill screen**, and **Zoom/Crop** modes using container-bounded scaling.
+- **Bluetooth Media Control Support:** Added Media3 `MediaSession` & `ForwardingPlayer` integration for the video player so Bluetooth headphones and speakers can control Play/Pause and Next/Previous video seamlessly.
+
+#### 📺 Android TV Local Music & Video Player
+- **Local Music on TV:** Added a dedicated **Local Music** section directly in the Android TV Library, scanning both internal TV storage and connected USB drives.
+- **Local Video Player on TV:** Added a new **Videos** tab in the Android TV top bar and **Local Videos** in Library, complete with USB drive scanning, thumbnails, folder browsing, and full D-pad remote control (`Center`: Play/Pause, `Left/Right`: Seek -10s/+10s, `Up/Down`: Controls).
+
+#### 🎧 BitChord v1.10 Core & Listen Together Fixes
+- **Listen Together Party Fix:** Fixed an issue where **Create a party** and **Join existing** buttons stayed disabled due to empty CI server fallback config or signed-out state; parties now work out of the box with the default server and guest support.
+- **Sleep Timer 30s Fade-Out:** Audio gently fades out over the final 30 seconds before pausing when the sleep timer expires.
+- **Update Verification (SHA-256 & Size):** In-app APK updates verify GitHub asset size and SHA-256 digest before installation.
+- **Sensitive Log Redaction:** Exported diagnostic logs automatically redact signed URL tokens, API keys, and auth headers.
 
 ---
 
@@ -29,4 +36,4 @@ Welcome to **THRYNX v1.2.1**! This update delivers a major fix and precision cal
 
 ---
 
-**Full Changelog**: https://github.com/sobuj-here/thrynx/compare/v1.2.0...v1.2.1
+**Full Changelog**: https://github.com/sobuj-here/thrynx/compare/v1.2.1...v1.2.2

@@ -148,6 +148,75 @@ object LocalVideoRepository {
             DebugLog.e("LocalVideoRepo", "Failed to query videos", e)
         }
 
+        // Also scan mounted storage / USB drives (especially critical for Android TV boxes)
+        val knownPaths = videos.mapTo(HashSet()) { it.path }
+        val videoExtensions = setOf("mp4", "mkv", "webm", "avi", "mov", "flv", "ts", "3gp", "m4v")
+
+        fun scanDir(dir: File, maxDepth: Int) {
+            if (maxDepth <= 0 || !dir.canRead() || dir.name.startsWith(".")) return
+            dir.listFiles()?.forEach { file ->
+                if (file.isDirectory) {
+                    scanDir(file, maxDepth - 1)
+                } else if (file.isFile && file.extension.lowercase(Locale.ROOT) in videoExtensions) {
+                    if (knownPaths.add(file.absolutePath)) {
+                        val uri = Uri.fromFile(file)
+                        val title = file.nameWithoutExtension
+                        val folderName = file.parentFile?.name ?: "Videos"
+                        var durationMs = 0L
+                        var width = 0
+                        var height = 0
+                        runCatching {
+                            val retriever = android.media.MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, uri)
+                                durationMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                                height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                            } finally {
+                                retriever.release()
+                            }
+                        }
+                        videos.add(
+                            LocalVideo(
+                                id = file.absolutePath.hashCode().toLong(),
+                                title = title,
+                                durationMs = durationMs,
+                                path = file.absolutePath,
+                                contentUri = uri,
+                                sizeBytes = file.length(),
+                                width = width,
+                                height = height,
+                                dateAdded = file.lastModified() / 1000L,
+                                folderName = folderName,
+                                mimeType = "video/*",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            File("/storage").takeIf { it.isDirectory }?.listFiles()?.forEach { volume ->
+                if (volume.isDirectory && volume.canRead()) {
+                    scanDir(volume, 4)
+                }
+            }
+        }
+
+        runCatching {
+            context.getExternalFilesDirs(null)?.forEach { externalDir ->
+                var root: File = externalDir ?: return@forEach
+                while (root.parentFile != null &&
+                    root.parentFile?.name != "storage" &&
+                    root.parentFile?.name != "Android"
+                ) {
+                    root = root.parentFile ?: break
+                }
+                if (root.canRead()) scanDir(root, 4)
+            }
+        }
+
         videos
     }
 
@@ -207,7 +276,13 @@ object LocalVideoRepository {
 
         val bitmap = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                context.contentResolver.loadThumbnail(video.contentUri, Size(360, 240), null)
+                runCatching {
+                    context.contentResolver.loadThumbnail(video.contentUri, Size(360, 240), null)
+                }.getOrNull() ?: if (video.path.isNotBlank()) {
+                    runCatching {
+                        ThumbnailUtils.createVideoThumbnail(File(video.path), Size(360, 240), null)
+                    }.getOrNull()
+                } else null
             } else {
                 @Suppress("DEPRECATION")
                 MediaStore.Video.Thumbnails.getThumbnail(

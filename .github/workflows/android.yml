@@ -26,7 +26,9 @@ jobs:
       run: |
         echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" > local.properties
         echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
-        echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+        if [ -n "${{ secrets.LISTEN_TOGETHER_SERVER }}" ]; then
+          echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+        fi
 
         echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > thrynx-release.jks
         {
@@ -79,8 +81,8 @@ jobs:
     - name: Publish GitHub Release
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v1.2.1
-        name: "THRYNX v1.2.1"
+        tag_name: v1.2.2
+        name: "THRYNX v1.2.2"
         draft: false
         prerelease: false
         body_path: RELEASE_NOTES.md

@@ -366,7 +366,11 @@ object ListenTogether {
      * The default party server this build ships pointed at, from `LISTEN_TOGETHER_SERVER`
      * in `local.properties` or build environment.
      */
-    val defaultServer: String = when (val res = parseAndNormalizeServerUrl(BuildConfig.LISTEN_TOGETHER_SERVER)) {
+    val defaultServer: String = when (
+        val res = parseAndNormalizeServerUrl(
+            BuildConfig.LISTEN_TOGETHER_SERVER.ifBlank { "https://thrynx-listen-together.onrender.com" },
+        )
+    ) {
         is ServerUrlValidationResult.Valid -> res.normalizedUrl
         is ServerUrlValidationResult.Invalid -> error("Invalid BuildConfig.LISTEN_TOGETHER_SERVER: ${BuildConfig.LISTEN_TOGETHER_SERVER}")
     }
@@ -1467,20 +1471,29 @@ object ListenTogether {
      */
     private fun identity(nickname: String = nickname()): Identity? {
         val store = ThrynxApplication.authStore
-        if (!store.isSignedIn) return null
-        val account = store.activeSession ?: return null
-        val profile = account.profiles.firstOrNull { it.profileId == account.activeProfileId }
-            ?: account.profiles.firstOrNull()
-        val name = nickname.trim().takeIf { it.isNotBlank() }
-            ?: profile?.name?.takeIf { it.isNotBlank() }
-            ?: account.name.takeIf { it.isNotBlank() }
-            ?: account.email.substringBefore('@').takeIf { it.isNotBlank() }
-            ?: return null
+        val account = if (store.isSignedIn) store.activeSession else null
+        if (account != null) {
+            val profile = account.profiles.firstOrNull { it.profileId == account.activeProfileId }
+                ?: account.profiles.firstOrNull()
+            val name = nickname.trim().takeIf { it.isNotBlank() }
+                ?: profile?.name?.takeIf { it.isNotBlank() }
+                ?: account.name.takeIf { it.isNotBlank() }
+                ?: account.email.substringBefore('@').takeIf { it.isNotBlank() }
+                ?: "Listener"
+            return Identity(
+                userId = sha256("${account.accountId}:${profile?.profileId.orEmpty()}").take(32),
+                deviceId = deviceId(),
+                name = name,
+                avatar = profile?.avatar?.takeIf { it.startsWith("http") },
+            )
+        }
+        val devId = deviceId()
+        val guestName = nickname.trim().takeIf { it.isNotBlank() } ?: "Listener"
         return Identity(
-            userId = sha256("${account.accountId}:${profile?.profileId.orEmpty()}").take(32),
-            deviceId = deviceId(),
-            name = name,
-            avatar = profile?.avatar?.takeIf { it.startsWith("http") },
+            userId = sha256("guest:$devId").take(32),
+            deviceId = devId,
+            name = guestName,
+            avatar = null,
         )
     }
 

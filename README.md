@@ -33,7 +33,7 @@
 
 <br/><br/>
 
-### ⚡ Direct Download — Latest Release (`v1.2.1`)
+### ⚡ Direct Download — Latest Release (`v1.2.2`)
 
 [![Download ARM64 APK](https://img.shields.io/badge/⚡_Download_ARM64_APK-(Most_Phones)-2563eb?style=for-the-badge&logo=android&logoColor=white)](https://github.com/sobuj-here/thrynx/releases/latest/download/app-prod-arm64-v8a-release.apk)
 &nbsp;
@@ -65,20 +65,22 @@
   <tr>
     <td width="50%" valign="top">
 
-### 🎬 Local Video Player `v1.2.1`
-- **Fit-to-Screen Aspect Ratio Engine**: Zero stretching in portrait mode and zero unwanted cropping/zoom in landscape mode; pristine letterbox/pillarbox alignment.
+### 🎬 Local Video Player `v1.2.2`
+- **Fit-to-Screen Aspect Ratio Engine**: Zero stretching in portrait mode and zero unwanted cropping/zoom in landscape mode; pristine Fit, Fill, and Zoom/Crop scaling.
 - **Dual Audio & Multi-Audio Tracks**: Seamless in-player language switching for multi-track videos (Hindi, English, Bengali, 5.1 surround, etc.).
 - **Subtitles & Captions Selection**: Real-time internal subtitle chooser with quick toggle.
 - **In-App File & Folder Deletion**: Permanently delete single or multiple videos and entire folders directly from device storage (Android 10–15+ Scoped Storage compliant).
 - **Resume Playback & Progress Indicators**: Remembers exact watch positions across restarts, with visual progress bars on video thumbnails.
 - **Recently Played Highlight**: The last played video is highlighted in vibrant blue for instant recognition.
-- **Pinch-to-Zoom & Pan**: Fluid two-finger pinch gesture with **1.0× to 4.5× smooth scaling and panning**.
+- **Pinch-to-Zoom & Pan**: Fluid two-finger pinch gesture with **0.5× to 5.0× (50%–500%) smooth scaling and panning**.
+- **Bluetooth Media Controls**: Control Play/Pause and Next/Previous directly from Bluetooth headphones and speakers.
 - **MX Player-Style Gestures**:
   - Vertical swipe on the **left side** adjusts screen brightness.
   - Vertical swipe on the **right side** adjusts audio volume.
   - Horizontal drag to scrub with timestamps (`+0:45` / `-0:20`).
   - **Double-tap** left or right edge to skip 10 seconds backward or forward.
-- **Fullscreen HUD & Controls**: Live device battery percentage, charging state, system clock, orientation lock, touch-lock, and dynamic Picture-in-Picture (PiP).
+- **Fullscreen HUD & Smart Lock Overlay**: Live device battery percentage, charging state, system clock, orientation lock, and a locked-mode overlay showing clock, battery, played time, and unlock control with **5-second auto-hide**.
+- **Android TV Support**: Full D-pad remote support and dedicated **Videos** & **Local Music** browsing on Android TV / USB drives.
 
 ### 🎵 Audiophile Playback Engine
 - **Streaming & Fallback**: Search, browse, and stream media with YouTube Music integration.
@@ -243,8 +245,10 @@ The core music streaming architecture and baseline playback capabilities of THRY
 ### 🚀 Enhancements & Features Added in THRYNX
 Building upon the upstream foundations, THRYNX introduces new media capabilities, player controls, critical bug fixes, and customized multi-platform workflows:
 
-1. **🎬 Integrated Local Video Player & Media Management (`v1.2.1`):**
-   - **Fit-to-Screen & Aspect Ratio Engine (`v1.2.1`):** Precision video layout measurement preventing vertical stretching, squishing, or unwanted zoom in both portrait and landscape orientations.
+1. **🎬 Integrated Local Video Player & Media Management (`v1.2.2`):**
+   - **Fit-to-Screen & Aspect Ratio Engine (`v1.2.2`):** Container-bounded scaling for Fit, Fill, and Zoom/Crop modes without stretching or clipping bugs, plus **50%–500% pinch zoom**.
+   - **Smart Lock Overlay & Bluetooth Controls (`v1.2.2`):** Locked touch overlay shows clock, battery, played time, and unlock button with 5-second auto-hide; MediaSession enables Bluetooth AVRCP Play/Pause/Next/Prev controls.
+   - **Android TV Local Music & Videos (`v1.2.2`):** Dedicated **Videos** tab and **Local Music / Local Videos** in TV Library with USB drive scanning and D-pad playback controls.
    - **Dual Audio & Multi-Language Switching:** Full support for multi-audio MKV/MP4 files with one-tap language selection in the top control bar.
    - **In-App Storage File & Folder Deletion:** Complete media management allowing users to multi-select and permanently delete videos and folders from device storage using Android's `MediaStore.createDeleteRequest`.
    - **Playback Resume & Progress Bars:** Remembers exact watch positions across app restarts, with visual watch progress bars rendered on thumbnail cards.

@@ -16,8 +16,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.Request
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Thrynx ships as a sideloaded APK off GitHub Releases rather than through
@@ -38,6 +40,8 @@ object AppUpdateChecker {
         val apkUrl: String?,
         /** The release's own Markdown body, shown as this update's "what's new". */
         val notes: String?,
+        val expectedSize: Long? = null,
+        val expectedSha256: String? = null,
     )
 
     private const val CACHE_SUBDIR = "updates"
@@ -74,11 +78,18 @@ object AppUpdateChecker {
             val release = json.parseToJsonElement(body) as? JsonObject ?: return@runCatching
             val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
             val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
-            val apkUrl = apkAssetUrl(release)
+            val apkAsset = apkAssetInfo(release)
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
             val latest = tag.removePrefix("v")
             if (isNewer(latest, BuildConfig.VERSION_NAME)) {
-                _available.value = UpdateInfo(latest, url, apkUrl, notes)
+                _available.value = UpdateInfo(
+                    version = latest,
+                    releaseUrl = url,
+                    apkUrl = apkAsset?.url,
+                    notes = notes,
+                    expectedSize = apkAsset?.size,
+                    expectedSha256 = apkAsset?.sha256,
+                )
             }
         }
     }
@@ -108,7 +119,9 @@ object AppUpdateChecker {
      * [UpdateInfo.apkUrl] null and the UI falls back to opening the releases
      * page.
      */
-    private fun apkAssetUrl(release: JsonObject): String? = runCatching {
+    private data class ApkAsset(val name: String, val url: String, val size: Long?, val sha256: String?)
+
+    private fun apkAssetInfo(release: JsonObject): ApkAsset? = runCatching {
         val apks = release["assets"]?.jsonArray
             ?.mapNotNull { it as? JsonObject }
             ?.mapNotNull { asset ->
@@ -119,12 +132,19 @@ object AppUpdateChecker {
                     (!BuildConfig.UPDATE_APK_PREFIX.contains("tv", ignoreCase = true) && name.startsWith("app-", ignoreCase = true))) &&
                     name.endsWith(".apk", ignoreCase = true) &&
                     asset["state"]?.jsonPrimitive?.contentOrNull == "uploaded"
-                if (ours) name.removeSuffix(".apk").removeSuffix(".APK") to url else null
+                if (ours) {
+                    val size = asset["size"]?.jsonPrimitive?.longOrNull
+                    val digest = asset["digest"]?.jsonPrimitive?.contentOrNull
+                    val sha256 = digest?.removePrefix("sha256:")?.takeIf { digest.startsWith("sha256:", ignoreCase = true) && it.length == 64 }
+                    ApkAsset(name.removeSuffix(".apk").removeSuffix(".APK"), url, size, sha256)
+                } else {
+                    null
+                }
             }
             .orEmpty()
-        apks.firstOrNull { (name, _) -> "universal" in name.lowercase() || '_' !in name }?.second
+        apks.firstOrNull { "universal" in it.name.lowercase() || '_' !in it.name }
             ?: Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
-                apks.firstOrNull { (name, _) -> name.endsWith("_$abi") || "-$abi" in name }?.second
+                apks.firstOrNull { it.name.endsWith("_$abi") || "-$abi" in it.name }
             }
     }.getOrNull()
 
@@ -147,15 +167,16 @@ object AppUpdateChecker {
             val target = File(dir, "thrynx-${info.version}.apk")
 
             val request = Request.Builder().url(url).build()
+            val digest = MessageDigest.getInstance("SHA-256")
+            var downloadedBytes = 0L
             Http.client.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Download failed: HTTP ${response.code}" }
                 val body = response.body ?: error("Empty download body")
-                val total = body.contentLength().takeIf { it > 0 }
+                val total = body.contentLength().takeIf { it > 0 } ?: info.expectedSize
 
                 body.byteStream().use { input ->
                     target.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
-                        var readTotal = 0L
                         while (true) {
                             if (downloadCancelled) {
                                 _download.value = DownloadState.Idle
@@ -164,13 +185,27 @@ object AppUpdateChecker {
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
-                            readTotal += read
+                            digest.update(buffer, 0, read)
+                            downloadedBytes += read
                             total?.let {
                                 _download.value =
-                                    DownloadState.Downloading((readTotal.toFloat() / it).coerceIn(0f, 1f))
+                                    DownloadState.Downloading((downloadedBytes.toFloat() / it).coerceIn(0f, 1f))
                             }
                         }
                     }
+                }
+            }
+            info.expectedSize?.let { expected ->
+                if (downloadedBytes != expected) {
+                    target.delete()
+                    error("APK size mismatch ($downloadedBytes != $expected)")
+                }
+            }
+            info.expectedSha256?.let { expectedHex ->
+                val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualHex.equals(expectedHex, ignoreCase = true)) {
+                    target.delete()
+                    error("APK verification failed (SHA-256 mismatch)")
                 }
             }
             _download.value = DownloadState.Ready(target)

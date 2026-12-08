@@ -1,5 +1,9 @@
 package com.music.thrynx.ui.tv.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,8 +33,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.session.MediaController
+import com.music.thrynx.data.LocalMediaRepository
+import com.music.thrynx.data.LocalVideo
 import com.music.thrynx.data.model.BrowseType
 import com.music.thrynx.data.model.HomeShelf
 import com.music.thrynx.data.model.Song
@@ -53,6 +61,8 @@ import kotlinx.coroutines.launch
 /** One entry in Library's sidebar. [key] survives the library reloading under it. */
 private sealed class LibraryCategory(val key: String, val title: String) {
     data object RecentlyPlayed : LibraryCategory("recent", "Recently Played")
+    data object LocalMusic : LibraryCategory("local_music", "Local Music")
+    data object LocalVideos : LibraryCategory("local_videos", "Local Videos")
     data object Liked : LibraryCategory("liked", "Liked Songs")
     data object Songs : LibraryCategory("songs", "Songs")
     class Collection(val shelf: HomeShelf) : LibraryCategory("shelf:${shelf.title}", shelf.title)
@@ -70,6 +80,7 @@ fun TvLibraryScreen(
     playerState: PlayerState,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,
+    onPlayVideo: (List<LocalVideo>, Int) -> Unit,
     onOpenAccount: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -83,6 +94,8 @@ fun TvLibraryScreen(
     val categories = remember(library, signedIn) {
         buildList {
             add(LibraryCategory.RecentlyPlayed)
+            add(LibraryCategory.LocalMusic)
+            add(LibraryCategory.LocalVideos)
             if (signedIn && library != null) {
                 if (library.likedSongs.isNotEmpty()) add(LibraryCategory.Liked)
                 if (library.librarySongs.isNotEmpty()) add(LibraryCategory.Songs)
@@ -158,6 +171,15 @@ fun TvLibraryScreen(
                     onPlay = play,
                     onSongMenu = { menuSong = it },
                 )
+                LibraryCategory.LocalMusic -> TvLocalMusicPane(
+                    playingId = playerState.song?.videoId,
+                    isPlaying = playerState.isPlaying,
+                    onPlay = play,
+                    onSongMenu = { menuSong = it },
+                )
+                LibraryCategory.LocalVideos -> TvLocalVideosPane(
+                    onPlayVideo = onPlayVideo,
+                )
                 LibraryCategory.Liked -> TvLibrarySongs(
                     songs = library?.likedSongs.orEmpty(),
                     playingId = playerState.song?.videoId,
@@ -196,6 +218,57 @@ fun TvLibraryScreen(
             onNavigateToDetail = onNavigateToDetail,
             onDismiss = { menuSong = null },
         )
+    }
+}
+
+@Composable
+private fun TvLocalMusicPane(
+    playingId: String?,
+    isPlaying: Boolean,
+    onPlay: (List<Song>, Int) -> Unit,
+    onSongMenu: (Song) -> Unit,
+) {
+    val context = LocalContext.current
+    var hasPermission by remember { mutableStateOf(LocalMediaRepository.hasStoragePermission(context)) }
+    var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    val permissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { perms ->
+        val granted = perms.values.any { it } || LocalMediaRepository.hasStoragePermission(context)
+        hasPermission = granted
+        refreshTrigger++
+    }
+
+    LaunchedEffect(hasPermission, refreshTrigger) {
+        isLoading = true
+        songs = LocalMediaRepository.getLocalMusic(context)
+        isLoading = false
+    }
+
+    when {
+        isLoading -> TvPaneLoading()
+        songs.isEmpty() && !hasPermission -> TvEmptyState(
+            title = "Allow Access to Music",
+            message = "Thrynx needs permission to read music on this TV and on connected USB drives.",
+            action = { TvButton(text = "Allow Access", isPrimary = true, onClick = { permissionLauncher.launch(permissions) }) },
+        )
+        songs.isEmpty() -> TvEmptyState(
+            title = "No Local Music",
+            message = "No audio files were found on internal storage or connected USB drives.",
+            action = { TvButton(text = "Rescan", onClick = { refreshTrigger++ }) },
+        )
+        else -> TvLibrarySongs(songs, playingId, isPlaying, onPlay, onSongMenu)
     }
 }
 

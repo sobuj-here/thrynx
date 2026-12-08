@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -103,14 +104,32 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import android.app.UiModeManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Matrix
+import android.view.KeyEvent
 import android.view.TextureView
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.platform.LocalDensity
+import com.music.thrynx.playback.rememberMediaController
 import androidx.compose.foundation.layout.aspectRatio
 import com.music.thrynx.R
 import com.music.thrynx.data.LocalVideo
@@ -145,6 +164,12 @@ fun LocalVideoPlayerScreen(
     val activity = remember(context) { context.findActivity() }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val coroutineScope = rememberCoroutineScope()
+    val isTvDevice = remember(context) {
+        val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
+    val playerFocusRequester = remember { FocusRequester() }
 
     var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, (videoList.size - 1).coerceAtLeast(0))) }
     val currentVideo = videoList.getOrNull(currentIndex) ?: run {
@@ -155,12 +180,11 @@ fun LocalVideoPlayerScreen(
     // Fullscreen state
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     var isLandscape by remember {
-        mutableStateOf(configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        mutableStateOf(configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
-
-
     fun toggleOrientation() {
+        if (isTvDevice) return
         val act = activity ?: return
         val target = if (isLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -170,13 +194,15 @@ fun LocalVideoPlayerScreen(
         act.requestedOrientation = target
     }
 
-    DisposableEffect(activity) {
+    DisposableEffect(activity, isTvDevice) {
         val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // Allow sensor orientation so device can auto-rotate smoothly
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        // Allow sensor orientation so device can auto-rotate smoothly (phone/tablet only)
+        if (!isTvDevice) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        }
 
         // Immersive full screen: hide status bar and navigation bar
         if (window != null) {
@@ -186,12 +212,22 @@ fun LocalVideoPlayerScreen(
         }
 
         onDispose {
-            activity?.requestedOrientation = originalOrientation
+            if (!isTvDevice) {
+                activity?.requestedOrientation = originalOrientation
+            }
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (window != null) {
                 val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
                 insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
+        }
+    }
+
+    // Pause music player when video player opens
+    val musicController = rememberMediaController()
+    LaunchedEffect(musicController) {
+        if (musicController?.isPlaying == true) {
+            musicController.pause()
         }
     }
 
@@ -209,7 +245,93 @@ fun LocalVideoPlayerScreen(
             }
     }
 
+    // MediaSession + ForwardingPlayer to support Bluetooth AVRCP & media buttons (Play/Pause, Next/Prev)
+    val mediaSession = remember(exoPlayer, videoList.size) {
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .addAll(
+                        Player.COMMAND_PLAY_PAUSE,
+                        Player.COMMAND_SEEK_TO_NEXT,
+                        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_PREVIOUS,
+                        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_FORWARD,
+                        Player.COMMAND_SEEK_BACK,
+                    )
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> currentIndex < videoList.size - 1
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> currentIndex > 0
+                    Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SEEK_FORWARD, Player.COMMAND_SEEK_BACK -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = currentIndex < videoList.size - 1
+
+            override fun hasPreviousMediaItem(): Boolean = currentIndex > 0
+
+            override fun seekToNext() {
+                if (currentIndex < videoList.size - 1) currentIndex++
+            }
+
+            override fun seekToNextMediaItem() {
+                if (currentIndex < videoList.size - 1) currentIndex++
+            }
+
+            override fun seekToPrevious() {
+                if (currentIndex > 0) currentIndex--
+            }
+
+            override fun seekToPreviousMediaItem() {
+                if (currentIndex > 0) currentIndex--
+            }
+        }
+
+        MediaSession.Builder(context, sessionPlayer)
+            .setId("Thrynx_Video_Player_${System.currentTimeMillis()}")
+            .setCallback(object : MediaSession.Callback {
+                override fun onMediaButtonEvent(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    intent: Intent,
+                ): Boolean {
+                    val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN) {
+                        when (keyEvent.keyCode) {
+                            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                                if (currentIndex < videoList.size - 1) currentIndex++
+                                return true
+                            }
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                                if (currentIndex > 0) currentIndex--
+                                return true
+                            }
+                        }
+                    }
+                    return super.onMediaButtonEvent(session, controllerInfo, intent)
+                }
+            })
+            .build()
+    }
+
+    DisposableEffect(mediaSession) {
+        onDispose {
+            mediaSession.release()
+        }
+    }
+
     var textureView by remember { mutableStateOf<TextureView?>(null) }
+    var videoRotation by remember { mutableIntStateOf(0) }
 
     DisposableEffect(textureView, exoPlayer) {
         val tv = textureView
@@ -320,7 +442,15 @@ fun LocalVideoPlayerScreen(
             val f = java.io.File(video.path)
             if (f.canRead()) android.net.Uri.fromFile(f) else video.contentUri
         }
-        val mediaItem = MediaItem.fromUri(uri)
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(video.title)
+                    .setArtist(video.folderName)
+                    .build(),
+            )
+            .build()
         exoPlayer.setMediaItem(mediaItem)
         exoPlayer.prepare()
         LocalVideoRepository.setLastPlayedVideoId(context, video.id)
@@ -366,6 +496,7 @@ fun LocalVideoPlayerScreen(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoRotation = videoSize.unappliedRotationDegrees
                     val isRotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
                     val pixelRatio = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1.0f
                     val displayWidth = if (isRotated) videoSize.height.toFloat() else (videoSize.width * pixelRatio)
@@ -429,19 +560,28 @@ fun LocalVideoPlayerScreen(
         }
     }
 
-    // Auto-hide controls
+    // Auto-hide controls (3.5s for normal mode, 5s for locked mode)
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(controlsVisible, isPlaying, lastInteraction, isLocked) {
-        if (controlsVisible && isPlaying && !isLocked) {
-            delay(3500L)
-            controlsVisible = false
+        if (controlsVisible) {
+            val timeout = if (isLocked) 5000L else 3500L
+            if (isLocked || isPlaying) {
+                delay(timeout)
+                controlsVisible = false
+            }
+        }
+    }
+
+    LaunchedEffect(controlsVisible, isTvDevice) {
+        if (!controlsVisible || isTvDevice) {
+            runCatching { playerFocusRequester.requestFocus() }
         }
     }
 
     BackHandler {
         if (isLocked) {
             isLocked = false
-        } else if (isLandscape) {
+        } else if (!isTvDevice && isLandscape) {
             toggleOrientation()
         } else {
             onBack()
@@ -452,24 +592,124 @@ fun LocalVideoPlayerScreen(
         if (videoAspectRatio.isFinite() && videoAspectRatio > 0.05f) videoAspectRatio else (16f / 9f)
     }
 
+    val applyTextureTransform: (TextureView, Int, Int) -> Unit = { tv, w, h ->
+        if (w > 0 && h > 0) {
+            val matrix = Matrix()
+            if (videoRotation != 0) {
+                val px = w / 2f
+                val py = h / 2f
+                matrix.postRotate(videoRotation.toFloat(), px, py)
+                if (videoRotation == 90 || videoRotation == 270) {
+                    val scale = h.toFloat() / w.toFloat()
+                    matrix.postScale(1f / scale, scale, px, py)
+                }
+            }
+            tv.setTransform(matrix)
+        }
+    }
+
+    val density = LocalDensity.current
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .focusRequester(playerFocusRequester)
+            .focusable()
+            .onKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                    when (keyEvent.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            if (isLocked) {
+                                controlsVisible = !controlsVisible
+                                lastInteraction = System.currentTimeMillis()
+                            } else {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                controlsVisible = true
+                                lastInteraction = System.currentTimeMillis()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (!isLocked) {
+                                val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                playbackPosition = target
+                                seekRippleSide = -1
+                                controlsVisible = true
+                                lastInteraction = System.currentTimeMillis()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (!isLocked) {
+                                val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(videoDuration)
+                                exoPlayer.seekTo(target)
+                                playbackPosition = target
+                                seekRippleSide = 1
+                                controlsVisible = true
+                                lastInteraction = System.currentTimeMillis()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            controlsVisible = !controlsVisible
+                            lastInteraction = System.currentTimeMillis()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                            exoPlayer.play()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            exoPlayer.pause()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (currentIndex < videoList.size - 1) currentIndex++
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            if (currentIndex > 0) currentIndex--
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            },
     ) {
-        // Main Video View with Pinch to Zoom
-        Box(
+        // Main Video View with Pinch to Zoom & Aspect Fit/Fill/Crop
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .clipToBounds()
-                .graphicsLayer {
-                    scaleX = zoomScale
-                    scaleY = zoomScale
-                    translationX = offsetX
-                    translationY = offsetY
-                },
+                .clipToBounds(),
             contentAlignment = Alignment.Center,
         ) {
+            val containerW = constraints.maxWidth.coerceAtLeast(1)
+            val containerH = constraints.maxHeight.coerceAtLeast(1)
+            val boundsAspect = containerW.toFloat() / containerH.toFloat()
+            val (fitW, fitH) = if (boundsAspect > safeAspect) {
+                (containerH * safeAspect).roundToInt().coerceIn(1, containerW) to containerH
+            } else {
+                containerW to (containerW / safeAspect).roundToInt().coerceIn(1, containerH)
+            }
+            val (modeScaleX, modeScaleY) = when (resizeMode) {
+                VideoResizeMode.FIT -> 1f to 1f
+                VideoResizeMode.FILL -> (containerW.toFloat() / fitW) to (containerH.toFloat() / fitH)
+                VideoResizeMode.FIXED_16_9 -> {
+                    val cropScale = maxOf(containerW.toFloat() / fitW, containerH.toFloat() / fitH)
+                    cropScale to cropScale
+                }
+            }
+            val widthDp = with(density) { fitW.toDp() }
+            val heightDp = with(density) { fitH.toDp() }
+
             AndroidView(
                 factory = { ctx ->
                     TextureView(ctx).apply {
@@ -477,63 +717,25 @@ fun LocalVideoPlayerScreen(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
+                        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                            applyTextureTransform(v as TextureView, v.width, v.height)
+                        }
                         textureView = this
                     }
                 },
-                update = { },
+                update = { tv ->
+                    applyTextureTransform(tv, tv.width, tv.height)
+                },
                 onRelease = {
                     if (textureView === it) textureView = null
                 },
                 modifier = Modifier
-                    .fillMaxSize()
-                    .layout { measurable, constraints ->
-                        val width = constraints.maxWidth
-                        val height = if (constraints.hasBoundedHeight) {
-                            constraints.maxHeight
-                        } else {
-                            (width / safeAspect).roundToInt()
-                        }
-                        val boundsAspect = width.toFloat() / height.coerceAtLeast(1)
-                        val wider = boundsAspect > safeAspect
-
-                        val (w, h) = when (resizeMode) {
-                            VideoResizeMode.FIT -> {
-                                // Fit-to-screen: letterbox / pillarbox, preserve exact aspect ratio without stretching or cropping
-                                if (wider) {
-                                    (height * safeAspect).roundToInt() to height
-                                } else {
-                                    width to (width / safeAspect).roundToInt()
-                                }
-                            }
-                            VideoResizeMode.FILL -> {
-                                // Proportional fill: crop overflow without distortion
-                                if (wider) {
-                                    width to (width / safeAspect).roundToInt()
-                                } else {
-                                    (height * safeAspect).roundToInt() to height
-                                }
-                            }
-                            VideoResizeMode.FIXED_16_9 -> {
-                                // 16:9 fit-to-screen
-                                val targetRatio = 16f / 9f
-                                val wider16_9 = boundsAspect > targetRatio
-                                if (wider16_9) {
-                                    (height * targetRatio).roundToInt() to height
-                                } else {
-                                    width to (width / targetRatio).roundToInt()
-                                }
-                            }
-                        }
-
-                        val placeable = measurable.measure(
-                            Constraints.fixed(
-                                w.coerceAtLeast(1),
-                                h.coerceAtLeast(1),
-                            ),
-                        )
-                        layout(width, height) {
-                            placeable.place((width - w) / 2, (height - h) / 2)
-                        }
+                    .size(widthDp, heightDp)
+                    .graphicsLayer {
+                        scaleX = modeScaleX * zoomScale
+                        scaleY = modeScaleY * zoomScale
+                        translationX = offsetX
+                        translationY = offsetY
                     },
             )
         }
@@ -545,7 +747,10 @@ fun LocalVideoPlayerScreen(
                 .pointerInput(isLocked) {
                     if (isLocked) {
                         detectTapGestures(
-                            onTap = { controlsVisible = !controlsVisible },
+                            onTap = {
+                                controlsVisible = !controlsVisible
+                                lastInteraction = System.currentTimeMillis()
+                            },
                         )
                     } else {
                         awaitEachGesture {
@@ -567,7 +772,7 @@ fun LocalVideoPlayerScreen(
                                 val count = pressedChanges.size
 
                                 if (count >= 2) {
-                                    // Pinch to Zoom In / Zoom Out and Pan
+                                    // Pinch to Zoom In / Zoom Out and Pan (supports 50% to 500% zoom)
                                     val p0 = pressedChanges[0].position
                                     val p1 = pressedChanges[1].position
                                     val dist = (p0 - p1).getDistance()
@@ -582,7 +787,7 @@ fun LocalVideoPlayerScreen(
                                     } else {
                                         if (prevDist > 1f && dist > 1f) {
                                             val scaleFactor = dist / prevDist
-                                            val newScale = (zoomScale * scaleFactor).coerceIn(1.0f, 4.5f)
+                                            val newScale = (zoomScale * scaleFactor).coerceIn(0.5f, 5.0f)
                                             zoomScale = newScale
                                             if (newScale > 1.0f) {
                                                 val pan = centroid - prevCentroid
@@ -667,15 +872,15 @@ fun LocalVideoPlayerScreen(
 
                             // Gesture ended
                             if (mode == 3) {
-                                if (zoomScale <= 1.05f) {
+                                if (zoomScale in 0.95f..1.05f) {
                                     zoomScale = 1.0f
                                     offsetX = 0f
                                     offsetY = 0f
-                                    hudText = "Fit screen"
+                                    hudText = "100%"
                                 }
                                 coroutineScope.launch {
                                     delay(1200L)
-                                    if (hudText?.startsWith("Zoom") == true || hudText == "Fit screen") {
+                                    if (hudText?.startsWith("Zoom") == true || hudText == "100%" || hudText == "Fit screen") {
                                         hudText = null
                                         hudIcon = null
                                     }
@@ -708,15 +913,15 @@ fun LocalVideoPlayerScreen(
                                         playbackPosition = newPos
                                         seekRippleSide = 1
                                     } else {
-                                        if (zoomScale > 1.05f) {
+                                        if (kotlin.math.abs(zoomScale - 1.0f) > 0.05f) {
                                             zoomScale = 1.0f
                                             offsetX = 0f
                                             offsetY = 0f
-                                            hudText = "Fit screen"
+                                            hudText = "100%"
                                             hudIcon = Icons.Rounded.FitScreen
                                             coroutineScope.launch {
                                                 delay(1000L)
-                                                if (hudText == "Fit screen") {
+                                                if (hudText == "100%") {
                                                     hudText = null
                                                     hudIcon = null
                                                 }
@@ -812,32 +1017,108 @@ fun LocalVideoPlayerScreen(
             }
         }
 
-        // Locked mode indicator (floating unlock button)
+        // Locked mode full overlay (Top: Time & Battery, Center: Unlock Button, Bottom: Played Time / Duration)
         if (isLocked) {
             AnimatedVisibility(
                 visible = controlsVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 24.dp),
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(300)),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                IconButton(
-                    onClick = {
-                        isLocked = false
-                        controlsVisible = true
-                        lastInteraction = System.currentTimeMillis()
-                    },
+                Box(
                     modifier = Modifier
-                        .size(52.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), CircleShape),
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.65f),
+                                0.25f to Color.Transparent,
+                                0.75f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.65f),
+                            ),
+                        ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = stringResource(R.string.unlocked),
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp),
-                    )
+                    // Top Bar: Clock & Battery
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = currentTimeStr,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+
+                        if (batteryLevel >= 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                    contentDescription = null,
+                                    tint = if (batteryLevel <= 15 && !isCharging) Color.Red else Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "$batteryLevel%",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+
+                    // Floating Unlock Button
+                    IconButton(
+                        onClick = {
+                            isLocked = false
+                            controlsVisible = true
+                            lastInteraction = System.currentTimeMillis()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 24.dp)
+                            .size(54.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = stringResource(R.string.unlocked),
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+
+                    // Bottom Bar: Played Time / Duration
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val playedStr = LocalVideoRepository.formatDuration(playbackPosition)
+                        val totalStr = LocalVideoRepository.formatDuration(videoDuration)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.5f),
+                        ) {
+                            Text(
+                                text = "$playedStr / $totalStr",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1165,8 +1446,12 @@ fun LocalVideoPlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                // PiP Button (Android 8.0+)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                // PiP Button (Android 8.0+ when device supports PiP)
+                                val supportsPip = remember(context) {
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                        context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                                }
+                                if (supportsPip) {
                                     IconButton(
                                         onClick = {
                                             controlsVisible = false
@@ -1180,7 +1465,7 @@ fun LocalVideoPlayerScreen(
                                             val params = PictureInPictureParams.Builder()
                                                 .setAspectRatio(rationalAspect)
                                                 .build()
-                                            activity?.enterPictureInPictureMode(params)
+                                            runCatching { activity?.enterPictureInPictureMode(params) }
                                         },
                                     ) {
                                         Icon(
@@ -1191,14 +1476,16 @@ fun LocalVideoPlayerScreen(
                                     }
                                 }
 
-                                // Fullscreen / Orientation Toggle
-                                IconButton(onClick = { toggleOrientation() }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ScreenRotation,
-                                        contentDescription = stringResource(R.string.screen_rotation),
-                                        modifier = Modifier.graphicsLayer { rotationZ = if (isLandscape) 90f else 0f },
-                                        tint = Color.White,
-                                    )
+                                // Fullscreen / Orientation Toggle (phone & tablet only)
+                                if (!isTvDevice) {
+                                    IconButton(onClick = { toggleOrientation() }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ScreenRotation,
+                                            contentDescription = stringResource(R.string.screen_rotation),
+                                            modifier = Modifier.graphicsLayer { rotationZ = if (isLandscape) 90f else 0f },
+                                            tint = Color.White,
+                                        )
+                                    }
                                 }
                             }
                         }

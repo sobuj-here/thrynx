@@ -207,8 +207,22 @@ object TrackLog {
         val since = held.filter { from == null || it.at >= from }
         val window = since.filter { it.track == null || it.track == song.videoId }
         header(song, stats, from, window.size, since.size - window.size) + "\n" +
-            window.joinToString("\n") { "${CLOCK.format(Date(it.at))} ${it.level} ${it.text}" } +
+            window.joinToString("\n") { "${CLOCK.format(Date(it.at))} ${it.level} ${redactSensitive(it.text)}" } +
             "\n"
+    }
+
+    private val sensitiveParamRegex = Regex(
+        """(?i)([?&])(sig|signature|s|lsig|token|key|api_key|apikey|access_token|auth|cookie)=([^&\s]+)""",
+    )
+    private val sensitiveHeaderRegex = Regex(
+        """(?i)(Authorization|Cookie|X-Api-Key|Bearer)\s*[:=]\s*[^\s,;]+""",
+    )
+
+    /** Strips signed URL parameters, API keys, and auth tokens before exporting a log. */
+    private fun redactSensitive(line: String): String {
+        return line
+            .replace(sensitiveParamRegex, "$1$2=<redacted>")
+            .replace(sensitiveHeaderRegex, "$1=<redacted>")
     }
 
     // ── The part that isn't the log ─────────────────────────────────────────

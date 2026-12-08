@@ -58,10 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.media3.session.MediaController
 import com.music.thrynx.R
+import com.music.thrynx.data.LocalVideo
 import com.music.thrynx.data.model.BrowseType
 import com.music.thrynx.data.settings.TvSettings
 import com.music.thrynx.playback.PlayerState
 import com.music.thrynx.ui.MainViewModel
+import com.music.thrynx.ui.screens.LocalVideoPlayerScreen
 import com.music.thrynx.ui.tv.components.LocalTvChrome
 import com.music.thrynx.ui.tv.components.TvArtwork
 import com.music.thrynx.ui.tv.components.TvChrome
@@ -79,6 +81,7 @@ import com.music.thrynx.ui.tv.screens.TvHomeScreen
 import com.music.thrynx.ui.tv.screens.TvLibraryScreen
 import com.music.thrynx.ui.tv.screens.TvSearchScreen
 import com.music.thrynx.ui.tv.screens.TvSettingsScreen
+import com.music.thrynx.ui.tv.screens.TvVideosScreen
 import com.music.thrynx.ui.tv.theme.TvGlass
 import com.music.thrynx.ui.tv.theme.TvThemeColors
 import kotlinx.coroutines.delay
@@ -88,6 +91,7 @@ enum class TvDestination(val label: String) {
     HOME("Home"),
     EXPLORE("Explore"),
     LIBRARY("Library"),
+    VIDEOS("Videos"),
     SEARCH("Search"),
     SETTINGS("Settings"),
 }
@@ -113,6 +117,7 @@ fun TvApp(
     val setupVersionCompleted by TvSettings.tvSetupVersionCompleted.collectAsState()
     var isRunningSetup by remember(setupVersionCompleted) { mutableStateOf(setupVersionCompleted == 0) }
     var isNowPlayingOpen by remember { mutableStateOf(false) }
+    var activeVideoPlaylist by remember { mutableStateOf<Pair<List<LocalVideo>, Int>?>(null) }
     val googleAccounts by viewModel.googleAccounts.collectAsState()
     val activeAccountId by viewModel.activeAccountId.collectAsState()
     val activeProfileId by viewModel.activeProfileId.collectAsState()
@@ -210,8 +215,12 @@ fun TvApp(
                         viewModel = viewModel,
                         mediaController = mediaController,
                         playerState = playerState,
-                        covered = isNowPlayingOpen,
+                        covered = isNowPlayingOpen || activeVideoPlaylist != null,
                         onOpenNowPlaying = { isNowPlayingOpen = true },
+                        onPlayVideo = { list, idx ->
+                            mediaController?.pause()
+                            activeVideoPlaylist = list to idx
+                        },
                         onOpenAccount = {
                             sessionAuthenticated = false
                             showAccountDialog = true
@@ -219,7 +228,7 @@ fun TvApp(
                         onRunSetupAgain = { isRunningSetup = true },
                     )
                     AnimatedVisibility(
-                        visible = isNowPlayingOpen,
+                        visible = isNowPlayingOpen && activeVideoPlaylist == null,
                         enter = scaleIn(initialScale = 0.94f, animationSpec = tween(260)) + fadeIn(tween(220)),
                         exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.97f, animationSpec = tween(180)),
                     ) {
@@ -230,6 +239,15 @@ fun TvApp(
                                 mediaController = mediaController,
                                 playerState = playerState,
                                 onBack = { isNowPlayingOpen = false },
+                            )
+                        }
+                    }
+                    activeVideoPlaylist?.let { (videos, index) ->
+                        Box(modifier = Modifier.fillMaxSize().focusGroup()) {
+                            LocalVideoPlayerScreen(
+                                videoList = videos,
+                                initialIndex = index,
+                                onBack = { activeVideoPlaylist = null },
                             )
                         }
                     }
@@ -291,6 +309,7 @@ private fun TvMainShell(
     playerState: PlayerState,
     covered: Boolean,
     onOpenNowPlaying: () -> Unit,
+    onPlayVideo: (List<LocalVideo>, Int) -> Unit,
     onOpenAccount: () -> Unit,
     onRunSetupAgain: () -> Unit,
 ) {
@@ -455,7 +474,11 @@ private fun TvMainShell(
                                 playerState = playerState,
                                 onNavigateToDetail = openDetail,
                                 onNavigateToNowPlaying = openNowPlaying,
+                                onPlayVideo = onPlayVideo,
                                 onOpenAccount = onOpenAccount,
+                            )
+                            TvDestination.VIDEOS -> TvVideosScreen(
+                                onPlayVideo = onPlayVideo,
                             )
                             TvDestination.SEARCH -> TvSearchScreen(
                                 viewModel = viewModel,
@@ -584,7 +607,7 @@ private fun TvTopBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf(TvDestination.HOME, TvDestination.EXPLORE, TvDestination.LIBRARY).forEach { tab ->
+            listOf(TvDestination.HOME, TvDestination.EXPLORE, TvDestination.LIBRARY, TvDestination.VIDEOS).forEach { tab ->
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 LaunchedEffect(focused) {

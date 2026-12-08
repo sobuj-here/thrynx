@@ -6718,10 +6718,27 @@ class PlaybackService : MediaLibraryService() {
     private fun watchSleepTimer() {
         scope.launch {
             SleepTimer.deadline.collectLatest { deadline ->
-                if (deadline == null) return@collectLatest
-                val remaining = deadline - SystemClock.elapsedRealtime()
-                if (remaining > 0) delay(remaining)
+                if (deadline == null) {
+                    player?.volume = 1.0f
+                    return@collectLatest
+                }
+                val totalRemaining = deadline - SystemClock.elapsedRealtime()
+                if (totalRemaining > 30_000L) {
+                    delay(totalRemaining - 30_000L)
+                }
+
+                // BitChord v1.10 improvement: 30-second gradual fade-out
+                val fadeStartTime = SystemClock.elapsedRealtime()
+                val fadeDuration = (deadline - fadeStartTime).coerceIn(1_000L, 30_000L)
+                val initialVol = player?.volume ?: 1.0f
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val elapsed = SystemClock.elapsedRealtime() - fadeStartTime
+                    val fraction = (1f - (elapsed.toFloat() / fadeDuration)).coerceIn(0f, 1f)
+                    player?.volume = initialVol * fraction
+                    delay(250L)
+                }
                 player?.pause()
+                player?.volume = 1.0f // Restore full volume for next playback session
                 SleepTimer.cancel()
             }
         }
