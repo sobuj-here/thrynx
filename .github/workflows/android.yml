@@ -45,7 +45,12 @@ jobs:
       shell: bash
       run: |
         set -o pipefail
-        ./gradlew :app:assembleProdRelease :tv:assembleProdRelease :wearos:assembleProdRelease --stacktrace 2>&1 | tee build.log
+        for attempt in 1 2; do
+          ./gradlew :app:assembleProdRelease :tv:assembleProdRelease :wearos:assembleProdRelease --max-workers=2 --stacktrace 2>&1 | tee build.log && exit 0
+          echo "Gradle build attempt $attempt failed, retrying..."
+          sleep 10
+        done
+        exit 1
 
     - name: Commit build log on failure
       if: failure()
